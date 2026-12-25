@@ -18,6 +18,7 @@ jobs.Every("backup", 24*time.Hour, backup.Run) // job-api
 | `DB` | `*sql.DB` | required for SQLite |
 | `DSN` | `string` | required for PostgreSQL `postgres://user:pass@host/name` and MySQL `user:pass@tcp(host:3306)/name` |
 | `Dir` | `string` | `"./backups"` |
+| `Files` | `[]string` | none; folders to copy too, for example `"./data/uploads"`: only new files each time |
 | `Name` | `string` | `"app"` |
 | `Keep` | `int` | `7` newest files |
 | `Tool` | `string` | `"pg_dump"` or `"mysqldump"` |
@@ -58,4 +59,5 @@ gunzip -c app-20260101-000000.000.db.gz > app.db                 # SQLite, stop 
 - PostgreSQL needs `pg_dump` with the version of the server or newer, MySQL needs `mysqldump`.
 - Files on the same computer are lost with it: use `Upload`.
 - `Upload` does not delete old copies in the other place.
+- Deleted files stay in the copy for some days. Images in S3 or MinIO: `files.Copy(ctx, dir, keep)` of `file-api`.
 - Test a restore before you need it.

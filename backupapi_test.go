@@ -101,6 +101,28 @@ func TestFailedBackupLeavesNothing(t *testing.T) {
 }
 
 // eachDatabase runs a test on SQLite, and on PostgreSQL and MySQL when they answer.
+func TestFailedUploadKeepsTheDiskClean(t *testing.T) {
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	refused := errors.New("refused")
+	m := New(Config{DB: db, Dir: t.TempDir(), Keep: 2, Upload: func(context.Context, string) error { return refused }})
+	if err := m.Init(); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		if err := m.Run(context.Background()); !errors.Is(err, refused) {
+			t.Error("the error is lost: ", err)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if files, err := m.List(); err != nil || len(files) != 2 {
+		t.Error(files, err)
+	}
+}
+
 func eachDatabase(t *testing.T, test func(t *testing.T, db *sql.DB, dialect, table string)) {
 	for name, dsn := range map[string]string{
 		"sqlite":   filepath.Join(t.TempDir(), "test.db"),
@@ -134,4 +156,63 @@ func env(name, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+func TestFolders(t *testing.T) {
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "a.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	app, dir := filepath.Join(t.TempDir(), "uploads"), t.TempDir()
+	if err := New(Config{DB: db, Dir: filepath.Join(app, "backups"), Files: []string{app}}).Init(); err == nil {
+		t.Error("accepted a backup inside of the folder")
+	}
+	m := New(Config{DB: db, Dir: dir, Keep: 2, Files: []string{app}})
+	if err := m.Init(); err != nil {
+		t.Fatal(err)
+	}
+	run := func() {
+		t.Helper()
+		if err := m.Run(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run() // no uploads yet
+	write := func(name, text string) {
+		t.Helper()
+		if err := errors.Join(os.MkdirAll(filepath.Dir(filepath.Join(app, name)), 0o700), os.WriteFile(filepath.Join(app, name), []byte(text), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved := func(name string) string {
+		text, _ := os.ReadFile(filepath.Join(dir, "files", "uploads", name))
+		return string(text)
+	}
+	write("a.jpg", "one")
+	write("sub/b.jpg", "two")
+	secret := filepath.Join(t.TempDir(), "secret")
+	if err := errors.Join(os.WriteFile(secret, []byte("secret"), 0o600), os.Symlink(secret, filepath.Join(app, "link"))); err != nil {
+		t.Fatal(err)
+	}
+	run()
+	if saved("a.jpg") != "one" || saved("sub/b.jpg") != "two" || saved("link") != "" {
+		t.Error(saved("a.jpg"), saved("sub/b.jpg"), saved("link"))
+	}
+	write("a.jpg", "changed")
+	if err := os.Remove(filepath.Join(app, "sub/b.jpg")); err != nil {
+		t.Fatal(err)
+	}
+	run()
+	if saved("a.jpg") != "changed" || saved("sub/b.jpg") != "" || saved("sub/b.jpg.gone") != "two" {
+		t.Error(saved("a.jpg"), saved("sub/b.jpg"), saved("sub/b.jpg.gone"))
+	}
+	old := time.Now().Add(-49 * time.Hour)
+	if err := os.Chtimes(filepath.Join(dir, "files", "uploads", "sub/b.jpg.gone"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	run()
+	if saved("sub/b.jpg.gone") != "" || saved("a.jpg") != "changed" {
+		t.Error("a deleted file stays for ever")
+	}
 }

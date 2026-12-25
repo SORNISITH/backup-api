@@ -4,7 +4,7 @@
 //	err := backup.Init()
 //	jobs.Every("backup", 24*time.Hour, backup.Run) // job-api
 //
-// Custom: Config{Dir: "/backups", Keep: 30, Upload: toCloud}
+// Custom: Config{Dir: "/backups", Keep: 30, Files: []string{"./data/uploads"}, Upload: toCloud}
 package backupapi
 
 import (
@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/url"
 	"os"
@@ -36,6 +37,7 @@ type Config struct {
 	Name    string                                       // "app" (default) -> app-20260101-000000.db.gz
 	Keep    int                                          // 7 (default), newest files that stay
 	Tool    string                                       // "pg_dump" | "mysqldump" (default)
+	Files   []string                                     // []string{"./data/uploads"}: folders to copy too, only new files each time
 	Upload  func(ctx context.Context, path string) error // copies a finished backup to another place
 }
 
@@ -83,6 +85,17 @@ func (m *Module) Init() error {
 			return fmt.Errorf("backup-api: install %s: %w", c.Tool, err)
 		}
 	}
+	for i, folder := range c.Files {
+		inside, err := filepath.Rel(folder, c.Dir)
+		if err != nil || inside != ".." && !strings.HasPrefix(inside, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("backup-api: Dir is inside of %s, or one of them is not a full path", folder)
+		}
+		for _, other := range c.Files[:i] {
+			if filepath.Base(other) == filepath.Base(folder) {
+				return fmt.Errorf("backup-api: two folders with the name %s in Files", filepath.Base(folder))
+			}
+		}
+	}
 	return os.MkdirAll(c.Dir, 0o700)
 }
 
@@ -109,21 +122,121 @@ func (m *Module) Backup(ctx context.Context) (string, error) {
 	if err := os.Rename(part, path); err != nil {
 		return "", err
 	}
+	uploadErr := m.copyFiles(ctx)
 	if m.config.Upload != nil {
 		if err := m.config.Upload(ctx, path); err != nil {
-			return path, fmt.Errorf("backup-api: upload: %w", err)
+			uploadErr = errors.Join(uploadErr, fmt.Errorf("backup-api: upload: %w", err))
 		}
 	}
+	// Old files go also after a failed upload, or they fill the disk.
 	files, err := m.List()
 	if err != nil {
-		return path, err
+		return path, errors.Join(uploadErr, err)
 	}
 	for _, old := range files[min(m.config.Keep, len(files)):] {
 		if err := os.Remove(old); err != nil {
-			return path, err
+			return path, errors.Join(uploadErr, err)
 		}
 	}
-	return path, nil
+	return path, uploadErr
+}
+
+// copyFiles [Private]: copies new files of the folders to Dir/files/NAME.
+func (m *Module) copyFiles(ctx context.Context) error {
+	var problems error
+	for _, folder := range m.config.Files {
+		if err := m.mirror(ctx, folder, filepath.Join(m.config.Dir, "files", filepath.Base(folder))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			problems = errors.Join(problems, fmt.Errorf("backup-api: files: %w", err))
+		}
+	}
+	return problems
+}
+
+const gone = ".gone" // a file that is not in the app any more
+
+// mirror [Private]: copies new and changed files; a deleted one stays Keep days as NAME.gone.
+func (m *Module) mirror(ctx context.Context, from, to string) error {
+	if _, err := os.Stat(from); err != nil {
+		return err // no uploads yet
+	}
+	if err := os.MkdirAll(to, 0o700); err != nil {
+		return err
+	}
+	// os.Root: a link in the folder never leads out of it.
+	source, err := os.OpenRoot(from)
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	target, err := os.OpenRoot(to)
+	if err != nil {
+		return err
+	}
+	defer target.Close()
+	err = fs.WalkDir(source.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
+		if err = errors.Join(err, ctx.Err()); err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return target.MkdirAll(name, 0o700)
+		}
+		info, err := entry.Info()
+		if errors.Is(err, fs.ErrNotExist) || err == nil && !info.Mode().IsRegular() {
+			return nil // deleted just now, or a link
+		}
+		if err != nil {
+			return err
+		}
+		if old, err := target.Stat(name); err == nil && old.Size() == info.Size() && old.ModTime().Equal(info.ModTime()) {
+			return nil
+		}
+		return copyFile(source, target, name, info.ModTime())
+	})
+	if err != nil {
+		return err
+	}
+	return fs.WalkDir(target.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		if strings.HasSuffix(name, gone) {
+			info, err := entry.Info()
+			if err == nil && time.Since(info.ModTime()) > time.Duration(m.config.Keep)*24*time.Hour {
+				err = target.Remove(name)
+			}
+			return err
+		}
+		if _, err := source.Stat(name); !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		now := time.Now()
+		return errors.Join(target.Rename(name, name+gone), target.Chtimes(name+gone, now, now))
+	})
+}
+
+// copyFile [Private]: copies one file, half copies never get the real name.
+func copyFile(from, to *os.Root, name string, at time.Time) error {
+	in, err := from.Open(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	part := name + ".part" + gone
+	out, err := to.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	if err = errors.Join(err, out.Close()); err == nil {
+		err = to.Chtimes(part, at, at)
+	}
+	if err != nil {
+		return errors.Join(err, to.Remove(part))
+	}
+	return to.Rename(part, name)
 }
 
 // List [Public]: returns the backup files, newest first.

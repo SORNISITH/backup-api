@@ -1,7 +1,7 @@
 filippo.io/edwards25519 v1.2.0 h1:crnVqOiS4jqYleHd9vaKZ+HKtHfllngJIiOpNpoJsjo=
 filippo.io/edwards25519 v1.2.0/go.mod h1:xzAOLCNug/yB62zG1bQ8uziwrIqIuxhctzJT18Q77mc=
-github.com/SORNISITH/db-connector v0.1.1 h1:jBhrNURb8/hbeb8NdInOAdu0dMorA8fuD2MH2JNejw4=
-github.com/SORNISITH/db-connector v0.1.1/go.mod h1:cI3Q2iCHcQdtBELuKW59vcAfgCaYH8LIa7jozxXwaPM=
+github.com/SORNISITH/db-connector v0.2.0 h1:AwHoXniZHkw+p0D6egIVaPM2m1av9WC11Q0UKDMoY6o=
+github.com/SORNISITH/db-connector v0.2.0/go.mod h1:cI3Q2iCHcQdtBELuKW59vcAfgCaYH8LIa7jozxXwaPM=
 github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/davecgh/go-spew v1.1.1 h1:vj9j/u1bqnvCEfJOwUhtlOARqs3+rkHYY13jYWTU97c=
 github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=

@@ -3,7 +3,7 @@ module github.com/SORNISITH/backup-api
 go 1.27.5
 
 require (
-	github.com/SORNISITH/db-connector v0.1.1
+	github.com/SORNISITH/db-connector v0.2.0
 	github.com/go-sql-driver/mysql v1.11.0
 )
 

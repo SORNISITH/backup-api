@@ -122,6 +122,9 @@ func (m *Module) Run(ctx context.Context) error {
 func (m *Module) Backup(ctx context.Context) (string, error) {
 	m.busy.Lock()
 	defer m.busy.Unlock()
+	if err := m.dropHalf(); err != nil {
+		return "", fmt.Errorf("backup-api: %w", err)
+	}
 	kind := ".sql.gz"
 	if m.config.Dialect == "sqlite" {
 		kind = ".db.gz"
@@ -152,6 +155,17 @@ func (m *Module) Backup(ctx context.Context) (string, error) {
 		}
 	}
 	return path, uploadErr
+}
+
+// dropHalf [Private]: deletes half written backups of a server that stopped, older than a day.
+func (m *Module) dropHalf() error {
+	files, err := filepath.Glob(filepath.Join(m.config.Dir, m.config.Name+"-[0-9]*.gz.part*"))
+	for _, path := range files {
+		if info, e := os.Stat(path); e == nil && time.Since(info.ModTime()) > 24*time.Hour {
+			err = errors.Join(err, os.Remove(path))
+		}
+	}
+	return err
 }
 
 // copyFiles [Private]: copies new files of the folders to Dir/files/NAME.

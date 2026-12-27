@@ -101,6 +101,37 @@ func TestFailedBackupLeavesNothing(t *testing.T) {
 }
 
 // eachDatabase runs a test on SQLite, and on PostgreSQL and MySQL when they answer.
+func TestHalfBackupsAreDeleted(t *testing.T) {
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "a.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	dir, old := t.TempDir(), time.Now().Add(-25*time.Hour)
+	for name, at := range map[string]time.Time{"app-20260101-000000.000.db.gz.part": old, "app-20260101-000000.000.db.gz.part.db": old, "app-20260102-000000.000.db.gz.part": time.Now(), "app-20260101-000000.000.db.gz": old, "other-20260101-000000.000.db.gz.part": old} {
+		path := filepath.Join(dir, name)
+		if err := errors.Join(os.WriteFile(path, nil, 0o600), os.Chtimes(path, at, at)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := New(Config{DB: db, Dir: dir})
+	if err := m.Init(); err != nil {
+		t.Fatal(err)
+	}
+	made, err := m.Backup(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	left, _ := filepath.Glob(filepath.Join(dir, "*"))
+	want := []string{"app-20260101-000000.000.db.gz", "app-20260102-000000.000.db.gz.part", filepath.Base(made), "other-20260101-000000.000.db.gz.part"}
+	for i := range left {
+		left[i] = filepath.Base(left[i])
+	}
+	if strings.Join(left, " ") != strings.Join(want, " ") {
+		t.Error(left)
+	}
+}
+
 func TestFailedUploadKeepsTheDiskClean(t *testing.T) {
 	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {

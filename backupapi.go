@@ -3,6 +3,7 @@
 //	backup := backupapi.New(backupapi.Config{DB: db.DB, Dialect: string(db.Dialect), DSN: dsn})
 //	err := backup.Init()
 //	jobs.Every("backup", 24*time.Hour, backup.Run) // job-api
+//	jobs.Every("backup away", time.Hour, backup.Send) // with Config{Offsite: s3, Password: secret}
 //
 // Custom: Config{Dir: "/backups", Keep: 30, Files: []string{"./data/uploads"}, Upload: toCloud}
 package backupapi
@@ -30,21 +31,30 @@ import (
 
 // Config [Public]: settings and dependencies.
 type Config struct {
-	Dialect string                                       // "sqlite" (default) | "postgres" | "mysql"
-	DB      *sql.DB                                      // required for sqlite
-	DSN     string                                       // required for postgres "postgres://user:pass@host/name" and mysql "user:pass@tcp(host:3306)/name"
-	Dir     string                                       // "./backups" (default)
-	Name    string                                       // "app" (default) -> app-20260101-000000.db.gz
-	Keep    int                                          // 7 (default), newest files that stay
-	Tool    string                                       // "pg_dump" | "mysqldump" (default)
-	Files   []string                                     // []string{"./data/uploads"}: folders to copy too, only new files each time
-	Upload  func(ctx context.Context, path string) error // copies a finished backup to another place
+	Dialect  string                                       // "sqlite" (default) | "postgres" | "mysql"
+	DB       *sql.DB                                      // required for sqlite
+	DSN      string                                       // required for postgres "postgres://user:pass@host/name" and mysql "user:pass@tcp(host:3306)/name"
+	Dir      string                                       // "./backups" (default)
+	Name     string                                       // "app" (default) -> app-20260101-000000.db.gz
+	Keep     int                                          // 7 (default), newest files that stay
+	Tool     string                                       // "pg_dump" | "mysqldump" (default)
+	Files    []string                                     // []string{"./data/uploads"}: folders to copy too, only new files each time
+	Upload   func(ctx context.Context, path string) error // copies a finished backup to another place
+	Offsite  Store                                        // fileapi.S3{...} of another company: Send keeps an encrypted copy of Dir there
+	Password string                                       // required with Offsite, 20+ characters; without it nobody can read the copies
+}
+
+// Store [Interface]: another place for the copies, fileapi.S3 has these methods.
+type Store interface {
+	Save(ctx context.Context, name string, content io.Reader) error
+	Delete(ctx context.Context, name string) error
 }
 
 // Module [Public]: saves copies of a database.
 type Module struct {
-	config Config
-	busy   sync.Mutex
+	config  Config
+	busy    sync.Mutex
+	sending sync.Mutex
 }
 
 // New [Public]: creates the module.
@@ -72,6 +82,9 @@ func (m *Module) Init() error {
 	c := m.config
 	if c.Keep < 1 || strings.ContainsAny(c.Name, `/\*?[`) {
 		return errors.New("backup-api: wrong Keep or Name")
+	}
+	if c.Offsite != nil && len(c.Password) < 20 {
+		return errors.New("backup-api: Offsite needs a Password of 20 characters or more")
 	}
 	if c.Dialect == "sqlite" {
 		if c.DB == nil {

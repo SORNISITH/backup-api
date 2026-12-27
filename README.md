@@ -23,10 +23,25 @@ jobs.Every("backup", 24*time.Hour, backup.Run) // job-api
 | `Keep` | `int` | `7` newest files |
 | `Tool` | `string` | `"pg_dump"` or `"mysqldump"` |
 | `Upload` | `func(ctx, path string) error` | none |
+| `Offsite` | `backupapi.Store` | none; `fileapi.S3{...}` of another company: `Send` keeps an encrypted copy of `Dir` there |
+| `Password` | `string` | required with `Offsite`, 20+ characters |
 
 ## Custom
 
-Copy to S3 with `file-api`:
+An encrypted copy of everything in another place, with `file-api`:
+
+```go
+s3 := fileapi.S3{Endpoint: "https://ID.r2.cloudflarestorage.com", Region: "auto", Bucket: "my-backups", AccessKey: key, SecretKey: secret}
+backup := backupapi.New(backupapi.Config{DB: db.DB, Offsite: s3, Password: password})
+jobs.Every("backup away", time.Hour, backup.Send) // only new files
+```
+
+```bash
+export BACKUP_PASSWORD=... # read a copy
+openssl enc -d -aes-256-cbc -pbkdf2 -pass env:BACKUP_PASSWORD -in app-20260101-000000.000.sql.gz.enc -out app.sql.gz
+```
+
+Only the database, not encrypted:
 
 ```go
 cloud := fileapi.S3FromEnv()
@@ -52,12 +67,15 @@ gunzip -c app-20260101-000000.000.db.gz > app.db                 # SQLite, stop 
 
 - `backupapi.New(config Config) *Module`, `(m *Module) Init() error`
 - `Run(ctx) error`: for `jobs.Every`
+- `Send(ctx) error`: new files to `Offsite`, what is gone here is deleted there
 - `Backup(ctx) (path string, err error)`, `List() ([]string, error)`: newest first
 
 ## Limits
 
 - PostgreSQL needs `pg_dump` with the version of the server or newer, MySQL needs `mysqldump`.
-- Files on the same computer are lost with it: use `Upload`.
+- Files on the same computer are lost with it: use `Offsite`.
+- Keep `Password` in a password manager, not only on the server: without it the copies are lost.
+- Who has the server also has the key of `Offsite`: turn on versions or a lock for the bucket at the provider.
 - `Upload` does not delete old copies in the other place.
 - Deleted files stay in the copy for some days. Images in S3 or MinIO: `files.Copy(ctx, dir, keep)` of `file-api`.
 - Test a restore before you need it.

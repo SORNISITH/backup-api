@@ -1,5 +1,7 @@
 # backup-api: Database backups with one line
 
+**[Example](https://sornisith.github.io/example/backup-api)**
+
 Saves a packed copy of the database and deletes old copies. Works with SQLite, PostgreSQL and MySQL while the app is running. It can send every copy to another place.
 
 ## Configuration

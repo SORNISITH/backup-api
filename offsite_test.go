@@ -29,6 +29,49 @@ func (a *away) Delete(_ context.Context, name string) error {
 	return nil
 }
 
+func (a *away) List(_ context.Context, each func(name string) error) error {
+	for name := range a.files {
+		if err := each(name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func TestLostList(t *testing.T) {
+	ctx, dir := t.Context(), t.TempDir()
+	db, err := dbconnector.Open(ctx, dbconnector.Config{Dialect: "sqlite", DSN: filepath.Join(dir, "app.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	old, other, picture := "app-20200101-000000.000.db.gz.enc", "shop-20200101-000000.000.db.gz.enc", "files/uploads/one.enc"
+	place := &away{files: map[string][]byte{old: nil, other: nil, picture: nil, "notes.txt": nil}}
+	m := New(Config{DB: db.DB, Name: "app", Dir: filepath.Join(dir, "backups"), Keep: 2, Offsite: place, Password: strings.Repeat("secret", 4)})
+	if err := m.Init(); err != nil {
+		t.Fatal(err)
+	}
+	// A new disk: with no or one backup here, the old copy may be the only good one.
+	for backups := range 3 {
+		if backups > 0 {
+			if _, err := m.Backup(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := m.Send(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, there := place.files[old]; there != (backups < 2) {
+			t.Fatalf("%d backups here, the old copy is there: %v", backups, there)
+		}
+	}
+	for _, name := range []string{other, picture, "notes.txt"} {
+		if _, there := place.files[name]; !there {
+			t.Error("deleted a file that is not an old backup of this app: ", name)
+		}
+	}
+}
+
 func TestSend(t *testing.T) {
 	ctx, dir := t.Context(), t.TempDir()
 	db, err := dbconnector.Open(ctx, dbconnector.Config{Dialect: "sqlite", DSN: filepath.Join(dir, "app.db")})

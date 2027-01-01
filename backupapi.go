@@ -50,6 +50,11 @@ type Store interface {
 	Delete(ctx context.Context, name string) error
 }
 
+// Lister [Interface]: a Store that can name its files; then Send finds its old copies again when its list is lost, fileapi.S3 can.
+type Lister interface {
+	List(ctx context.Context, each func(name string) error) error
+}
+
 // Module [Public]: saves copies of a database.
 type Module struct {
 	config  Config

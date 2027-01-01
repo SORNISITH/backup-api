@@ -12,12 +12,17 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
-const sentFile = ".sent.json" // name -> time of the copies in the other place
+const (
+	sentFile = ".sent.json" // name -> time of the copies in the other place
+	found    = 0            // time of a copy that was found there
+)
 
 // Send [Public]: sends new files of Dir to Offsite, encrypted, and deletes there what is gone here; for jobs.Every.
 func (m *Module) Send(ctx context.Context) error {
@@ -26,7 +31,6 @@ func (m *Module) Send(ctx context.Context) error {
 	}
 	m.sending.Lock()
 	defer m.sending.Unlock()
-	// shortcut: without this file everything is sent again and old copies stay in the other place, delete those by hand.
 	list, sent := filepath.Join(m.config.Dir, sentFile), map[string]int64{}
 	if text, err := os.ReadFile(list); err == nil {
 		if err := json.Unmarshal(text, &sent); err != nil {
@@ -34,6 +38,8 @@ func (m *Module) Send(ctx context.Context) error {
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
+	} else if err := m.findSent(ctx, sent); err != nil {
+		return fmt.Errorf("backup-api: list the other place: %w", err)
 	}
 	save := func() error { // after every file, so the next run goes on from here
 		text, err := json.Marshal(sent)
@@ -76,8 +82,13 @@ func (m *Module) Send(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for name := range sent {
-		if here[name] {
+	files, err := m.List()
+	if err != nil {
+		return err
+	}
+	for name, at := range sent {
+		// A found copy may be the only one after a lost disk: it goes only when Keep new backups are here.
+		if here[name] || at == found && len(files) < m.config.Keep {
 			continue
 		}
 		if err := m.config.Offsite.Delete(ctx, name+".enc"); err != nil {
@@ -89,6 +100,27 @@ func (m *Module) Send(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// findSent [Private]: puts the backups that are in the other place into an empty list.
+func (m *Module) findSent(ctx context.Context, sent map[string]int64) error {
+	store, ok := m.config.Offsite.(Lister)
+	if !ok {
+		return nil
+	}
+	backup, others := regexp.MustCompile(`^`+regexp.QuoteMeta(m.config.Name)+`-\d{8}-\d{6}\.\d{3}\.(db|sql)\.gz$`), 0
+	err := store.List(ctx, func(name string) error {
+		if name, ok := strings.CutSuffix(name, ".enc"); ok && backup.MatchString(name) {
+			sent[name] = found
+		} else if ok && strings.HasPrefix(name, "files/") {
+			others++
+		}
+		return nil
+	})
+	if others > 0 { // nobody knows if they were deleted here or lost with the disk
+		slog.Warn("backup-api: the list of sent files was lost, old copies in files/ stay in the other place", "files", others)
+	}
+	return err
 }
 
 // sendFile [Private]: sends one file as NAME.enc.

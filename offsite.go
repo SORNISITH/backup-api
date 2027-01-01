@@ -39,7 +39,8 @@ func (m *Module) Send(ctx context.Context) error {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	} else if err := m.findSent(ctx, sent); err != nil {
-		return fmt.Errorf("backup-api: list the other place: %w", err)
+		// A key that may only write is fine: a new copy is more important than the old ones.
+		slog.Warn("backup-api: cannot list the other place, delete old copies there by hand", "error", err)
 	}
 	save := func() error { // after every file, so the next run goes on from here
 		text, err := json.Marshal(sent)

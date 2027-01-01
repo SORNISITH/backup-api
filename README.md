@@ -78,7 +78,7 @@ gunzip -c app-20260101-000000.000.db.gz > app.db                 # SQLite, stop 
 - Files on the same computer are lost with it: use `Offsite`.
 - Keep `Password` in a password manager, not only on the server: without it the copies are lost.
 - Who has the server also has the key of `Offsite`: turn on versions or a lock for the bucket at the provider.
-- `Dir/.sent.json` lists the files in `Offsite`. When it is lost, `Send` finds the old backups again (`Offsite` with `List`, `fileapi.S3` has it) and deletes them after `Keep` new ones; old copies in `files/` stay, delete them by hand.
+- `Dir/.sent.json` lists the files in `Offsite`. When it is lost, `Send` finds the old backups again (`Offsite` with `List`, `fileapi.S3` has it) and deletes them after `Keep` new ones; old copies in `files/` stay, delete them by hand. A key that may not list files still sends; then delete the old backups by hand too.
 - `Upload` does not delete old copies in the other place.
 - Deleted files stay in the copy for some days. Images in S3 or MinIO: `files.Copy(ctx, dir, keep)` of `file-api`.
 - Test a restore before you need it.

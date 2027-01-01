@@ -137,3 +137,27 @@ func TestSend(t *testing.T) {
 		t.Fatal("the deleted picture stays for ever", err)
 	}
 }
+
+type writeOnly struct{ *away }
+
+func (writeOnly) List(context.Context, func(string) error) error { return os.ErrPermission }
+
+func TestSendWithoutList(t *testing.T) {
+	dir := t.TempDir()
+	db, err := dbconnector.Open(t.Context(), dbconnector.Config{Dialect: "sqlite", DSN: filepath.Join(dir, "app.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	place := &away{files: map[string][]byte{}}
+	m := New(Config{DB: db.DB, Dir: filepath.Join(dir, "backups"), Offsite: writeOnly{place}, Password: strings.Repeat("secret", 4)})
+	if err := m.Init(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Backup(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Send(t.Context()); err != nil || len(place.files) != 1 {
+		t.Fatal(err, len(place.files))
+	}
+}
